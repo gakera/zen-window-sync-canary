@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Zen Glance regression fixture</title>
+<main style="padding: 2rem; font: 1.5rem system-ui">
+  <a id="open-preview" href="about:blank" target="_blank" rel="noopener noreferrer">Open preview</a>
+  <p><span id="search-word">ZenContextProbe</span></p>
+</main>
+<script>
+const preview = document.querySelector("#open-preview");
+const options = new URLSearchParams(location.search);
+if (options.has("preview")) {
+  preview.href = options.get("preview");
+  preview.addEventListener("click", event => {
+    sessionStorage.setItem("trustedPreviewClick", String(event.isTrusted));
+  });
+} else {
+  preview.remove();
+}
+</script>

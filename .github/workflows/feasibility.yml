@@ -1,4 +1,4 @@
-name: Windows released-browser sync canary
+name: Zen release canaries
 run-name: Zen canary · ${{ inputs.release || 'latest stable' }}
 on:
   schedule:
@@ -13,12 +13,18 @@ on:
         description: Retest even if this release and suite already have a result
         type: boolean
         default: true
+      suite:
+        description: Canary suite to run
+        type: choice
+        options: [both, sync, glance]
+        default: both
 permissions:
   contents: read
 env:
   STATUS_ISSUE: '1'
 jobs:
   discover:
+    if: github.event_name == 'schedule' || inputs.suite != 'glance'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -106,7 +112,7 @@ jobs:
           if-no-files-found: error
   dashboard:
     needs: [discover, probe, record]
-    if: always() && github.ref == 'refs/heads/main'
+    if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.suite != 'glance')
     concurrency:
       group: canary-status-issue
       cancel-in-progress: false
@@ -126,3 +132,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python reporting.py refresh
+
+  glance:
+    if: github.event_name == 'schedule' || inputs.suite != 'sync'
+    uses: ./.github/workflows/glance.yml
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    with:
+      release: ${{ inputs.release || 'latest' }}
+      force: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+      status_issue: '2'

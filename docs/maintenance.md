@@ -13,19 +13,33 @@ Run `python3 -m unittest -v` from the repository root. Local tests use Python's 
 - `capture-desktop.ps1`: full Windows runner desktop capture.
 - `reporting.py`: release discovery, deduplication, durable result comments and the pinned status dashboard.
 
-Browser-UI mode uses geckodriver's `--allow-system-access` flag only in the disposable Windows runner. No script repairs Zen's synchronization state. Tests use released binaries, independently of upstream Mochitest helpers. Upstream Zen remains read-only.
+Both browser probes use GeckoDriver's `--allow-system-access` flag with disposable profiles. No script repairs Zen's synchronization state. Tests use released binaries, independently of upstream Mochitest helpers. Upstream Zen remains read-only.
+
+## Glance sidebar placement
+
+Select **Glance** or **both** in the [release canary workflow](https://github.com/gakera/zen-window-sync-canary/actions/workflows/feasibility.yml) to run the Glance suite manually. It accepts a stable release tag or `latest`. Both suites use the `windows-2025` runner image and share verified Zen and GeckoDriver downloads. A manual run from a task branch records its result in Actions. Main-branch runs also update the Glance status issue.
+
+Each of the ten cases uses a fresh, extension-free profile, two local fixture hosts and a loopback search engine. The cases cover standalone pins, expanded and collapsed folders, two folders, a four-folder layout with 27 tabs, and a nested source folder. The test selects text in Glance, opens the browser context menu, activates **Search for…**, and checks the search result. It then creates an ordinary new tab from the search result. Each check records the pin flag, folder membership and sidebar section independently. FAIL indicates a confirmed placement or pinning error. UNVERIFIED indicates that the automation could not complete a required check.
+
+To run against an installed Zen on macOS, use matching GeckoDriver 0.37.1 and run:
+
+```sh
+python3 glance_suite.py --binary /Applications/Zen.app/Contents/MacOS/zen --driver /path/to/geckodriver
+```
+
+The command starts temporary loopback listeners and launches headless Zen with disposable profiles. It closes them when the run ends. Use `--case collapsed-folder-one-tab` to run a single case. Results are written to `evidence/glance/` unless you pass `--evidence`.
 
 ## Scheduling and retesting
 
-The workflow is scheduled to check the upstream stable release daily at 00:00 UTC. GitHub release events apply to the repository containing the workflow, so upstream releases are discovered through the release API.
+The workflow checks the upstream stable release for both suites daily at 00:00 UTC. Each suite decides independently whether its release and runtime fingerprint need a Windows run. GitHub release events apply to the repository containing the workflow, so upstream releases are discovered through the release API.
 
-The test identity includes the release and asset IDs, asset digest and runtime-file fingerprint. Unchanged PASS/FAIL identities skip Windows. UNVERIFIED identities get at most three automatic attempts. Manual runs accept a stable tag or `latest`; the Retest input defaults to true and bypasses deduplication. Only main-branch runs update the dashboard.
+The test identity includes the release and asset IDs, asset digest and runtime-file fingerprint. Unchanged PASS/FAIL identities skip Windows. UNVERIFIED identities get at most three automatic attempts. Manual runs accept a stable tag or `latest`; the Retest input defaults to true and bypasses deduplication. Only main-branch runs update the status issues.
 
 Source-file fingerprinting allows documentation-only changes without forcing another Windows run. Imported historical controls must match the runtime files at their recorded test revision. Reporting and test changes still need their appropriate local validation.
 
 ## Reporting
 
-[Issue #1](https://github.com/gakera/zen-window-sync-canary/issues/1) holds the latest-stable headline and version table. Its title also includes the latest verdict. Actual test runs add machine-readable result comments; unchanged checks refresh the summary without adding comments. Only comments authored by the repository owner or GitHub Actions bot are treated as result records.
+[Issue #1](https://github.com/gakera/zen-window-sync-canary/issues/1) holds the window-sync headline and version table. [Issue #2](https://github.com/gakera/zen-window-sync-canary/issues/2) holds a separate verdict for the ten-case Glance suite. Its title also includes the latest verdict. Actual test runs add machine-readable result comments; unchanged checks refresh the summary without adding comments. Only comments authored by the repository owner or GitHub Actions bot are treated as result records.
 
 The issue-body renderer is serialized and rebuilds from durable comments, so parallel test jobs do not overwrite each other's history. Historical PASS results never determine the latest-stable headline. A successful lightweight discovery workflow does not mean the browser passed.
 
