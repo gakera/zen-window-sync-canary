@@ -131,6 +131,36 @@ def browser_windows(process_id):
     return windows
 
 
+def prepare_windows_release(root, evidence, report, stage):
+    stage("release_discovery")
+    tag = os.getenv("ZEN_RELEASE", "latest")
+    endpoint = "latest" if tag == "latest" else "tags/" + urllib.parse.quote(tag, safe="")
+    release = request_json("https://api.github.com/repos/zen-browser/desktop/releases/" + endpoint)
+    asset = release_asset(release, "zen.installer.exe")
+    report["release"] = {"tag": release["tag_name"], "id": release["id"], "asset_id": asset["id"], "asset": asset["name"], "digest": asset["digest"]}
+    print("Selected Zen " + release["tag_name"] + "; verifying " + asset["name"], flush=True)
+    stage("download_extract")
+    installer = root / "zen.installer.exe"
+    download(asset, installer)
+    with (evidence / "extraction.log").open("w") as log:
+        subprocess.run(["7z", "x", str(installer), "-o" + str(root / "zen"), "-y"], stdout=log, stderr=subprocess.STDOUT, check=True, timeout=90)
+    binaries = list((root / "zen").rglob("zen.exe"))
+    if len(binaries) != 1:
+        raise RuntimeError("Installer extraction did not produce exactly one zen.exe")
+    binary = binaries[0]
+    distribution = binary.parent / "distribution"
+    distribution.mkdir(exist_ok=True)
+    (distribution / "policies.json").write_text(json.dumps({"policies": {"DisableAppUpdate": True, "DisableTelemetry": True, "DontCheckDefaultBrowser": True}}))
+    driver_release = request_json("https://api.github.com/repos/mozilla/geckodriver/releases/tags/v0.37.1")
+    driver_asset = release_asset(driver_release, "geckodriver-v0.37.1-win64.zip")
+    report["driver"] = {"tag": driver_release["tag_name"], "digest": driver_asset["digest"]}
+    driver_zip = root / "driver.zip"
+    download(driver_asset, driver_zip)
+    with zipfile.ZipFile(driver_zip) as archive:
+        (root / "geckodriver.exe").write_bytes(archive.read("geckodriver.exe"))
+    return binary, root / "geckodriver.exe"
+
+
 def main():
     evidence = Path("evidence")
     evidence.mkdir(exist_ok=True)
@@ -168,32 +198,7 @@ def main():
         try:
             if platform.system() != "Windows":
                 raise RuntimeError("This feasibility probe requires Windows")
-            stage("release_discovery")
-            tag = os.getenv("ZEN_RELEASE", "latest")
-            endpoint = "latest" if tag == "latest" else "tags/" + urllib.parse.quote(tag, safe="")
-            release = request_json("https://api.github.com/repos/zen-browser/desktop/releases/" + endpoint)
-            asset = release_asset(release, "zen.installer.exe")
-            report["release"] = {"tag": release["tag_name"], "id": release["id"], "asset_id": asset["id"], "asset": asset["name"], "digest": asset["digest"]}
-            print("Selected Zen " + release["tag_name"] + "; verifying " + asset["name"], flush=True)
-            stage("download_extract")
-            installer = root / "zen.installer.exe"
-            download(asset, installer)
-            with (evidence / "extraction.log").open("w") as log:
-                subprocess.run(["7z", "x", str(installer), "-o" + str(root / "zen"), "-y"], stdout=log, stderr=subprocess.STDOUT, check=True, timeout=90)
-            binaries = list((root / "zen").rglob("zen.exe"))
-            if len(binaries) != 1:
-                raise RuntimeError("Installer extraction did not produce exactly one zen.exe")
-            binary = binaries[0]
-            distribution = binary.parent / "distribution"
-            distribution.mkdir(exist_ok=True)
-            (distribution / "policies.json").write_text(json.dumps({"policies": {"DisableAppUpdate": True, "DisableTelemetry": True, "DontCheckDefaultBrowser": True}}))
-            driver_release = request_json("https://api.github.com/repos/mozilla/geckodriver/releases/tags/v0.37.1")
-            driver_asset = release_asset(driver_release, "geckodriver-v0.37.1-win64.zip")
-            report["driver"] = {"tag": driver_release["tag_name"], "digest": driver_asset["digest"]}
-            driver_zip = root / "driver.zip"
-            download(driver_asset, driver_zip)
-            with zipfile.ZipFile(driver_zip) as archive:
-                (root / "geckodriver.exe").write_bytes(archive.read("geckodriver.exe"))
+            binary, driver = prepare_windows_release(root, evidence, report, stage)
             server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
             threading.Thread(target=server.serve_forever, daemon=True).start()
             with socket.socket() as listener:
@@ -202,7 +207,7 @@ def main():
             stage("webdriver_session")
             with (evidence / "geckodriver.log").open("w") as log:
                 browser_environment = {key: value for key, value in os.environ.items() if key != "GITHUB_TOKEN"}
-                driver_process = subprocess.Popen([str(root / "geckodriver.exe"), "--port", str(port), "--log", "trace", "--allow-system-access"], stdout=log, stderr=subprocess.STDOUT, env=browser_environment)
+                driver_process = subprocess.Popen([str(driver), "--port", str(port), "--log", "trace", "--allow-system-access"], stdout=log, stderr=subprocess.STDOUT, env=browser_environment)
                 base_url = f"http://127.0.0.1:{port}"
                 wait_ready(base_url + "/status", driver_process)
                 profile = root / "profile"

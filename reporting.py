@@ -12,6 +12,7 @@ from probe import request_json, release_asset
 
 
 RUNTIME_FILES = ("probe.py", "sync_test.py", "window_setup.py", "fixture.html", "open-window.ps1", "capture-desktop.ps1")
+GLANCE_RUNTIME_FILES = ("probe.py", "sync_test.py", "window_setup.py", "glance_suite.py", "glance_fixture.html")
 ROOT = Path(__file__).parent
 MARKER = re.compile(r"<!-- canary-result-v1\n(.*?)\n-->", re.DOTALL)
 ICONS = {"PASS": "🟢", "FAIL": "🔴", "UNVERIFIED": "🟡"}
@@ -29,9 +30,14 @@ def api(path, payload=None, method=None):
     return request_json("https://api.github.com/repos/" + repository() + path, payload, method)
 
 
+def is_glance():
+    return os.getenv("CANARY_SUITE") == "glance"
+
+
 def suite_id(revision=None):
-    digest = hashlib.sha256(b"windows-2025/python-3.11/v1\n")
-    for name in RUNTIME_FILES:
+    identity = b"windows-2025/python-3.11/glance-v1\n" if is_glance() else b"windows-2025/python-3.11/v1\n"
+    digest = hashlib.sha256(identity)
+    for name in GLANCE_RUNTIME_FILES if is_glance() else RUNTIME_FILES:
         content = subprocess.check_output(["git", "show", revision + ":" + name], cwd=ROOT).decode() if revision else (ROOT / name).read_text()
         digest.update((name + "\0" + content.replace("\r\n", "\n") + "\0").encode())
     return digest.hexdigest()
@@ -104,6 +110,24 @@ def concise_reason(report):
     return str(report.get("reason", "No complete browser evidence"))[:220]
 
 
+def glance_verdict(report):
+    from glance_suite import CASES
+
+    required = {case.name for case in CASES}
+    cases = report.get("cases") or []
+    names = [case.get("name") for case in cases]
+    if len(names) != len(set(names)) or set(names) - required:
+        return "UNVERIFIED", "Glance report contained duplicate or unknown cases."
+    failed = [case["name"] for case in cases if case.get("verdict") == "FAIL" and case.get("failures")]
+    passed = sum(bool(case.get("verdict") == "PASS" and case.get("search") and case.get("ordinary"))
+                 for case in cases)
+    if failed:
+        return "FAIL", f"{len(failed)}/{len(required)} cases failed. First failure: {failed[0]}."
+    if report.get("classification") == "PASS" and passed == len(required) and not report.get("error"):
+        return "PASS", f"All {len(required)} Glance search and new-tab placement cases passed."
+    return "UNVERIFIED", f"Only {passed}/{len(required)} cases recorded a complete pass."
+
+
 def make_result(report, release, fingerprint, run_id, attempt=1, job_result=None):
     classification = report.get("classification", "UNVERIFIED")
     reason = concise_reason(report)
@@ -111,6 +135,8 @@ def make_result(report, release, fingerprint, run_id, attempt=1, job_result=None
         classification = "UNVERIFIED"
     if report.get("release") != release:
         classification, reason = "UNVERIFIED", "Missing report or release/asset identity changed after discovery."
+    elif is_glance():
+        classification, reason = glance_verdict(report)
     elif not report.get("p0_complete"):
         classification = "UNVERIFIED"
     elif classification == "PASS" and not report.get("sync_scenario_complete"):
@@ -122,7 +148,8 @@ def make_result(report, release, fingerprint, run_id, attempt=1, job_result=None
 
 def comment_body(result):
     public_result = {key: value for key, value in result.items() if key != "comment_id"}
-    return (f"### {ICONS[result['classification']]} {result['classification']} — Zen {cell(result['release']['tag'])}\n\n"
+    scope = " · Glance sidebar" if is_glance() else ""
+    return (f"### {ICONS[result['classification']]} {result['classification']} — Zen {cell(result['release']['tag'])}{scope}\n\n"
             f"{cell(result['reason'])}\n\n[Run, logs and screenshot artifacts]({run_url(result)}) · "
             f"Test suite `{result['suite_id'][:12]}` · {result['tested_at']}\n\n"
             "Screenshot artifacts expire after 7 days; this compact result remains in the issue history.\n\n"
@@ -133,8 +160,13 @@ def dashboard(release, results, fingerprint, checked_at, error=None):
     current = matching(results, release, fingerprint) if release else []
     verdict = current[-1]["classification"] if current else "UNVERIFIED"
     heading = f"{ICONS[verdict]} **Latest stable: Zen {cell(release['tag'])} — {verdict}**" if release else "🟡 **UNVERIFIED — latest release lookup failed**"
-    lines = ["# Zen Windows synchronized-tab canary", "", heading, "",
-             "Scope: one tab opened from a link in A, selected by its shared tab ID in B, with live state and a fresh click checked. This is not a general security or update-safety certification.", "",
+    title = "Zen Glance sidebar canary" if is_glance() else "Zen Windows synchronized-tab canary"
+    scope = (
+        "Checks Glance search and the next ordinary tab across ten layouts, from standalone pins to nested folders."
+        if is_glance() else
+        "Scope: one tab opened from a link in A, selected by its shared tab ID in B, with live state and a fresh click checked. This is not a general security or update-safety certification."
+    )
+    lines = ["# " + title, "", heading, "", scope, "",
              f"Last release lookup: **{checked_at} UTC** · Current test suite: `{fingerprint[:12]}`", "",
              "If this timestamp is over 48 hours old, treat monitoring as stale and check Actions. GitHub may delay schedules or disable them after 60 days without repository activity.", ""]
     if error:
@@ -159,11 +191,12 @@ def dashboard(release, results, fingerprint, checked_at, error=None):
 
 
 def dashboard_title(release, results, fingerprint):
+    scope = "Glance sidebar canary" if is_glance() else "release canary"
     if release is None:
-        return "🟡 Zen release canary — UNVERIFIED"
+        return f"🟡 Zen {scope} — UNVERIFIED"
     current = matching(results, release, fingerprint)
     verdict = current[-1]["classification"] if current else "UNVERIFIED"
-    return f"{ICONS[verdict]} Zen {release['tag']} — {verdict} · release canary"
+    return f"{ICONS[verdict]} Zen {release['tag']} — {verdict} · {scope}"
 
 
 def summary(text):
@@ -176,17 +209,25 @@ def summary(text):
 def discover():
     release = get_release(os.getenv("REQUESTED_RELEASE", "latest"))
     fingerprint = suite_id()
-    run = should_test(read_results(), release, fingerprint, os.getenv("FORCE_RETEST", "false").lower() == "true")
+    has_tracker = bool(os.getenv("STATUS_ISSUE"))
+    previous = read_results() if has_tracker else []
+    run = should_test(previous, release, fingerprint, os.getenv("FORCE_RETEST", "false").lower() == "true")
     values = {"should_run": str(run).lower(), "release": release["tag"], "release_json": json.dumps(release, separators=(",", ":")), "suite_id": fingerprint}
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         for key, value in values.items():
             output.write(key + "=" + value + "\n")
-    summary(f"## Release discovery\n\nZen **{cell(release['tag'])}** · Windows test required: **{run}**\n\n[Live status issue](https://github.com/{repository()}/issues/{os.environ['STATUS_ISSUE']})\n\nA skipped Windows job keeps the previously recorded release verdict; it does not certify the release as passing.")
+    status_link = (
+        f"[Live status issue](https://github.com/{repository()}/issues/{os.environ['STATUS_ISSUE']})"
+        if has_tracker else "This run records its result in Actions."
+    )
+    summary(f"## Release discovery\n\nZen **{cell(release['tag'])}** · Windows test required: **{run}**"
+            f"\n\n{status_link}\n\nA skipped Windows job keeps the previously recorded release verdict.")
 
 
 def record():
     try:
-        report = json.loads(Path("evidence/report.json").read_text())
+        report_path = Path("evidence/glance/report.json" if is_glance() else "evidence/report.json")
+        report = json.loads(report_path.read_text())
     except (OSError, ValueError):
         report = {}
     result = make_result(report, json.loads(os.environ["SELECTED_RELEASE"]), os.environ["SELECTED_SUITE"], os.environ["GITHUB_RUN_ID"], os.getenv("GITHUB_RUN_ATTEMPT", "1"), os.getenv("PROBE_RESULT"))

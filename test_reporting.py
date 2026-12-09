@@ -56,6 +56,22 @@ class ReportingTests(unittest.TestCase):
                 self.assertEqual(make_result(report, self.release, "suite", 123)["classification"], "UNVERIFIED")
         self.assertEqual(make_result(self.report, self.release, "suite", 123, job_result="failure")["classification"], "UNVERIFIED")
 
+    @patch.dict(os.environ, {"CANARY_SUITE": "glance"})
+    def test_glance_reports_one_verdict_and_requires_all_case_evidence(self):
+        from glance_suite import CASES
+
+        evidence = {"section": "regular"}
+        cases = [{"name": case.name, "verdict": "PASS", "search": evidence, "ordinary": evidence} for case in CASES]
+        report = {"release": self.release, "classification": "PASS", "cases": cases}
+        self.assertEqual(make_result(report, self.release, "glance-suite", 123)["classification"], "PASS")
+        self.assertEqual(make_result(dict(report, cases=cases[:-1]), self.release, "glance-suite", 123)["classification"], "UNVERIFIED")
+        self.assertEqual(make_result(dict(report, cases=cases[:-1] + [cases[0]]), self.release, "glance-suite", 123)["classification"], "UNVERIFIED")
+        cases[0] = dict(cases[0], verdict="FAIL", failures=["Search result entered a pinned folder"])
+        result = make_result(dict(report, classification="FAIL"), self.release, "glance-suite", 123, job_result="failure")
+        self.assertEqual(result["classification"], "FAIL")
+        self.assertIn("1/10", result["reason"])
+        self.assertIn("Glance sidebar", dashboard_title(self.release, [result], "glance-suite"))
+
     def test_untrusted_comment_cannot_forge_a_passing_result(self):
         body = comment_body(self.result)
         comments = [{"id": 1, "user": {"login": "someone-else"}, "body": body}, {"id": 2, "user": {"login": "github-actions[bot]"}, "body": body}]

@@ -40,6 +40,10 @@ This is a focused regression signal, not a general security or update-safety cer
 
 New stable releases are checked on a daily schedule targeting **00:00 UTC**. The dashboard distinguishes **PASS**, **FAIL**, and **UNVERIFIED** (automation or setup could not establish a result), with links to logs and screenshots. Subscribe to the dashboard issue for new test results, or use **Run workflow** to check a particular release manually.
 
+## Glance sidebar placement
+
+The **Glance** suite in [Zen release canaries](https://github.com/gakera/zen-window-sync-canary/actions/workflows/feasibility.yml) checks whether context-menu search from a Glance preview causes unpinned tabs to land in the pinned sidebar. The ten cases range from a standalone pin to nested folders. [Glance status issue #2](https://github.com/gakera/zen-window-sync-canary/issues/2) shows one verdict per release, with case details in the linked workflow summary and evidence artifact.
+
 ## Further reading
 
 - [Maintainer guide](docs/maintenance.md): running tests, monitoring, evidence and troubleshooting.

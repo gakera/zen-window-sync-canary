@@ -1,0 +1,127 @@
+name: Zen Glance sidebar canary
+on:
+  workflow_call:
+    inputs:
+      release:
+        type: string
+        required: true
+      force:
+        type: boolean
+        required: true
+      status_issue:
+        type: string
+        required: true
+permissions:
+  contents: read
+env:
+  CANARY_SUITE: glance
+  STATUS_ISSUE: ${{ inputs.status_issue }}
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      should_run: ${{ steps.release.outputs.should_run }}
+      release: ${{ steps.release.outputs.release }}
+      release_json: ${{ steps.release.outputs.release_json }}
+      suite_id: ${{ steps.release.outputs.suite_id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+      - id: release
+        name: Detect release and check Glance result history
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REQUESTED_RELEASE: ${{ inputs.release }}
+          FORCE_RETEST: ${{ inputs.force }}
+        run: python reporting.py discover
+  probe:
+    needs: discover
+    if: needs.discover.outputs.should_run == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+      - name: Check Glance search and new-tab placement
+        env:
+          ZEN_RELEASE: ${{ needs.discover.outputs.release }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python glance_suite.py
+      - name: Preserve Glance verdict and browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: glance-sidebar-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/glance/
+          retention-days: 7
+          if-no-files-found: error
+  record:
+    needs: [discover, probe]
+    if: always() && needs.discover.outputs.should_run == 'true' && github.ref == 'refs/heads/main' && inputs.status_issue != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        continue-on-error: true
+        with:
+          name: glance-sidebar-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/glance/
+      - name: Publish overall Glance verdict
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SELECTED_RELEASE: ${{ needs.discover.outputs.release_json }}
+          SELECTED_SUITE: ${{ needs.discover.outputs.suite_id }}
+          PROBE_RESULT: ${{ needs.probe.result }}
+        run: python reporting.py record
+      - name: Preserve compact Glance verdict
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: glance-release-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/result.json
+          retention-days: 90
+          if-no-files-found: error
+  dashboard:
+    needs: [discover, probe, record]
+    if: always() && github.ref == 'refs/heads/main' && inputs.status_issue != ''
+    concurrency:
+      group: glance-canary-status-issue
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+      - name: Refresh Glance release dashboard
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python reporting.py refresh
