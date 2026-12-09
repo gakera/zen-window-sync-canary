@@ -1,12 +1,24 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>Zen Glance regression fixture</title>
-<main style="padding: 2rem; font: 1.5rem system-ui">
-  <a id="open-preview" href="about:blank" target="_blank" rel="noopener noreferrer">Open preview</a>
+<title>Zen sidebar test</title>
+<main style="padding: 2rem; font: 1.25rem system-ui">
+  <h1 id="heading">Zen sidebar test</h1>
+  <p id="instructions"></p>
+  <a id="open-preview" href="about:blank" target="_blank" rel="noopener noreferrer">Open Glance preview</a>
   <p><span id="search-word">ZenContextProbe</span></p>
 </main>
 <script>
+const pages = {
+  "/source": ["Pinned source", "Open the link in Glance from this pinned tab."],
+  "/preview": ["Glance preview", "Select the word below. Use the context menu to search for it."],
+  "/search": ["Search result", "This tab was opened by Search for the selected word."],
+  "/ordinary": ["New tab", "This tab was opened with the new-tab shortcut after the search."],
+};
+const [title, instructions] = pages[location.pathname] ?? ["Zen sidebar test", ""];
+document.title = title;
+document.querySelector("#heading").textContent = title;
+document.querySelector("#instructions").textContent = instructions;
 const preview = document.querySelector("#open-preview");
 const options = new URLSearchParams(location.search);
 if (options.has("preview")) {
@@ -16,5 +28,10 @@ if (options.has("preview")) {
   });
 } else {
   preview.remove();
+}
+if (location.pathname === "/search") {
+  document.querySelector("#search-word").textContent = options.get("q") ?? "";
+} else if (location.pathname !== "/preview") {
+  document.querySelector("#search-word").parentElement.remove();
 }
 </script>

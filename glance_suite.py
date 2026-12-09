@@ -290,7 +290,35 @@ def misplaced(tab):
     return tab["pinned"] or tab["folder"] is not None or tab["section"] == "pinned"
 
 
-def run_case(browser, case, origin, report):
+def capture_window(browser, evidence, report, phase):
+    filename = f"{report['name']}-{phase}-window.png"
+    try:
+        browser.context("chrome")
+        result = browser.script("""
+            const done = arguments[0];
+            (async () => {
+                const rect = new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+                const bitmap = await window.browsingContext.currentWindowGlobal.drawSnapshot(rect, 1, "white");
+                try {
+                    const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+                    canvas.width = rect.width;
+                    canvas.height = rect.height;
+                    canvas.getContext("2d").drawImage(bitmap, 0, 0);
+                    return {png: canvas.toDataURL("image/png").split(",")[1]};
+                } finally {
+                    bitmap.close();
+                }
+            })().then(done, error => done({error: String(error)}));
+        """, asynchronous=True)
+        if not result.get("png"):
+            raise RuntimeError(result.get("error", "Browser snapshot returned no image"))
+        (evidence / filename).write_bytes(base64.b64decode(result["png"], validate=True))
+        report.setdefault("screenshots", {})[phase] = filename
+    except Exception as error:
+        report.setdefault("screenshotErrors", {})[phase] = str(error)
+
+
+def run_case(browser, case, origin, report, evidence):
     preview = origin.replace("127.0.0.1", "localhost") + "/preview"
     search_origin = origin.replace("127.0.0.1", "search.zen.test")
     report["browser"] = initialize(browser, search_origin)
@@ -314,9 +342,15 @@ def run_case(browser, case, origin, report):
     if misplaced(result):
         report["failures"].append("Search result landed in the pinned section, was pinned, or entered a folder.")
 
+    comparison = case.name in {"expanded-folder-one-tab", "collapsed-folder-one-tab"}
+    if comparison or report["failures"]:
+        capture_window(browser, evidence, report, "after-search")
+
     report["ordinary"] = ordinary_tab(browser, result["id"], origin + "/ordinary", report["browser"]["os"])
     if misplaced(report["ordinary"]):
         report["failures"].append("New-tab shortcut created a tab in the pinned section or a folder.")
+    if comparison or report["failures"]:
+        capture_window(browser, evidence, report, "after-new-tab")
     report["after"] = browser.inventory()
     source_after = next(tab for tab in report["after"] if tab["id"] == source["id"])
     if (source_after["pinned"], source_after["folder"], source_after["section"]) != (
@@ -339,7 +373,7 @@ def run_session(base, binary, profile, case, origin, evidence):
             },
         }}})["value"]
         browser = Browser(base + "/session/" + session["sessionId"])
-        run_case(browser, case, origin, report)
+        run_case(browser, case, origin, report, evidence)
     except Exception:
         report["error"] = traceback.format_exc()
     finally:
@@ -349,8 +383,8 @@ def run_session(base, binary, profile, case, origin, evidence):
                 report["tabOpens"] = browser.script("return window.zenCanaryOpens ?? [];")
                 if "error" in report or report["failures"]:
                     report["lastInventory"] = browser.inventory()
-                    browser.context("content")
-                    (evidence / (case.name + ".png")).write_bytes(base64.b64decode(browser.command("/screenshot")))
+                    if "error" in report:
+                        capture_window(browser, evidence, report, "diagnostic")
             except Exception as error:
                 report["diagnosticError"] = str(error)
             try:
